@@ -1,9 +1,18 @@
 #!/usr/bin/env bash
-# 探测宿主编辑器，输出该编辑器跳转 URL 的 scheme 前缀。
-# 优先级：$CODE_JUMP_EDITOR > PATH 中的 CLI > macOS /Applications > 默认 none
-# 输出（stdout，单行）：vscode://file | cursor://file | windsurf://file | jetbrains | none
+# 探测输出链接格式，stdout 单行返回：
+#   plain              IDE 集成终端（OPENCODE_CALLER=vscode），用纯文本路径:行号，
+#                      VS Code 终端自带文件识别，点击在编辑器打开
+#   vscode://file 等   编辑器 scheme 直连
+#   none               无法确定，降级纯文本
+# 优先级：$CODE_JUMP_EDITOR > $OPENCODE_CALLER > PATH 中的 CLI > macOS /Applications > none
 
 set -euo pipefail
+
+# 0) IDE 集成终端：OpenCode VS Code 扩展会设置 OPENCODE_CALLER=vscode
+if [ "${OPENCODE_CALLER:-}" = "vscode" ]; then
+  echo "plain"
+  exit 0
+fi
 
 normalize() {
   case "$1" in
