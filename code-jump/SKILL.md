@@ -15,40 +15,39 @@ description: 让回复中的代码文件引用（含无行号的路径，如 pat
 
 显示文本保留原有的相对路径和反引号排版习惯之外的一切；链接目标一律用绝对路径。
 
-## 每个会话执行一次：探测编辑器 scheme
+## 链接格式：本机跳转服务（首选）
 
-会话中第一次需要输出代码引用时，先运行一次：
+所有代码引用的链接目标统一指向本机跳转服务（launchd 常驻，127.0.0.1:8790），
+由服务负责调用编辑器 scheme。**http(s) 链接在所有客户端都能打开**（IDE 扩展 webview 只放行 http/https）：
 
-```sh
-bash {base}/scripts/detect-editor.sh
+```markdown
+[web/src/pages/kb-graph/CardViews.tsx:48](http://127.0.0.1:8790/open?path=%2FUsers%2Fme%2Fproj%2Fweb%2Fsrc%2Fpages%2Fkb-graph%2FCardViews.tsx&line=48)
 ```
 
-脚本输出 URL scheme 前缀，整个会话记住并复用，不要重复探测：
+- `path`：绝对路径，**必须 URL 编码**（`/` → `%2F`，中文、空格一并编码）；
+- `line`：可选，整数行号；无行号时省略该参数；
+- 服务探活：`GET http://127.0.0.1:8790/health`；服务未运行时按「降级规则」处理。
 
-| 输出 | 含义 | 链接格式 |
-|---|---|---|
-| `vscode://file` | VS Code | `vscode://file/{绝对路径}:{行}` |
-| `cursor://file` | Cursor | `cursor://file/{绝对路径}:{行}` |
-| `windsurf://file` | Windsurf | `windsurf://file/{绝对路径}:{行}` |
-| `jetbrains` | JetBrains 系 | 见下节 |
-| `none` | 无法确定宿主 | **降级为纯文本**，不产生死链接 |
+### 服务未运行时的降级
 
-用户可用环境变量 `CODE_JUMP_EDITOR` 强制指定（取值 `vscode` / `cursor` / `windsurf` / `jetbrains` / `none`）。
+先提示用户执行：
+
+```sh
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.lanwo.code-jump.plist
+```
+
+仍失败（非 macOS / 无法常驻），则回退到**编辑器 scheme 直连**（仅终端等放行自定义协议的环境有效）：
+运行 `bash {base}/scripts/detect-editor.sh` 得到 scheme 前缀，拼 `scheme{绝对路径}:{行}`。
+探测输出 `none` 时降级为纯文本。
 
 ## 链接书写规则
 
-**显示短、跳转长**——显示文本用项目相对路径，链接目标用绝对路径：
-
-```markdown
-[web/src/pages/kb-graph/CardViews.tsx:48](vscode://file/Users/me/proj/web/src/pages/kb-graph/CardViews.tsx:48)
-```
+**显示短、跳转长**——显示文本用项目相对路径，链接目标（服务 URL）用绝对路径：
 
 1. **绝对路径绝不允许凭记忆或猜测拼装**（猜错会导致点击静默无响应）。必须来自本会话中工具返回的真实路径：read/grep/glob 等工具结果里的绝对路径可直接用；只有相对路径时，用 `pwd` 或对项目根执行一次 `ls` 确认后再拼。拼好后必须真实存在，不确定就先验证再输出链接；
-2. 路径含非 ASCII 字符（如中文目录名）或空格时原样写入 href，不要手动编码；
-3. 行号锚点紧跟路径，冒号分隔；可选列号 `:{行}:{列}`；
-4. 引用连续多行时写成 `file.tsx:48-52` 的显示形式，链接目标取起始行 `file.tsx:48`；
-5. 路径中的 `#`、`?` 必须转义（`%23`、`%3F`）；
-6. 反引号代码块里的引用**不会**被渲染成链接，可点击引用必须放在正文或行内代码外的位置。
+2. `path` 参数值整体做 URL 编码（含 `/` 与非 ASCII 字符），`line` 为纯数字；
+3. 引用连续多行时写成 `file.tsx:48-52` 的显示形式，链接目标取起始行 `line=48`；
+4. 反引号代码块里的引用**不会**被渲染成链接，可点击引用必须放在正文或行内代码外的位置。
 
 ## 论文位置引用（Paper Reader 深链）
 
@@ -70,7 +69,8 @@ bash {base}/scripts/detect-editor.sh
 
 ## JetBrains 系格式
 
-scheme 为 `jetbrains` 时，需要产品名和项目名：
+跳转服务目前只支持 VS Code 系（vscode/cursor/windsurf）的 scheme。探测到 JetBrains 时，
+按旧格式拼直连链接（仅在放行自定义协议的客户端有效）：
 
 ```markdown
 [jwt-auth.ts:42](jetbrains://idea/navigate/reference?project=my-proj&path/Users/me/proj/jwt-auth.ts:42)
@@ -84,7 +84,7 @@ scheme 为 `jetbrains` 时，需要产品名和项目名：
 
 出现以下任一情况，输出普通纯文本（保持 `路径:行号` 格式，多数终端和编辑器有自己的识别机制）：
 
-- 探测结果为 `none`；
+- 跳转服务不可用且 scheme 探测为 `none`；
 - 文件是临时文件、不在任何项目根下，无法给出稳定绝对路径；
 - 输出渠道不是 markdown 渲染环境（如写进纯文本文件的内容）。
 
@@ -92,10 +92,10 @@ scheme 为 `jetbrains` 时，需要产品名和项目名：
 
 ```text
 错误：CardViews.tsx:48 里 PurposePicker 是 checkbox 平铺
-正确：[web/src/pages/kb-graph/CardViews.tsx:48](vscode://file/Users/me/proj/web/src/pages/kb-graph/CardViews.tsx:48) 里 PurposePicker 是 checkbox 平铺
+正确：[web/src/pages/kb-graph/CardViews.tsx:48](http://127.0.0.1:8790/open?path=%2FUsers%2Fme%2Fproj%2Fweb%2Fsrc%2Fpages%2Fkb-graph%2FCardViews.tsx&line=48) 里 PurposePicker 是 checkbox 平铺
 
 错误：`server/harness/run.py` 是入口脚本
-正确：[server/harness/run.py](vscode://file/Users/me/proj/server/harness/run.py) 是入口脚本
+正确：[server/harness/run.py](http://127.0.0.1:8790/open?path=%2FUsers%2Fme%2Fproj%2Fserver%2Fharness%2Frun.py) 是入口脚本
 ```
 
 注意第 2 组：即使无行号、即使原文本在反引号里，也必须转成链接（反引号要去掉）。
